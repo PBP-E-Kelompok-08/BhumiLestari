@@ -90,7 +90,7 @@ def edit_product(request, pk):
 
 @login_required
 def delete_product(request, pk):
-    if request.user.is_superuser:
+    if request.user.is_superuser or request.user.is_staff:
         product = get_object_or_404(Product, pk=pk)
     else:
         profile = SellerProfile.objects.filter(user=request.user).first()
