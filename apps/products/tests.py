@@ -88,6 +88,12 @@ class ProductTest(TestCase):
         self.client.post(reverse("products:delete_product", args=[self.produk.pk]))
         self.assertFalse(Product.objects.filter(pk=self.produk.pk).exists())
 
+    def test_admin_bisa_hapus_produk_siapapun(self):
+        self.client.login(username="admin@gmail.com", password="pass")
+        response = self.client.post(reverse("products:delete_product", args=[self.produk_lain.pk]))
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Product.objects.filter(pk=self.produk_lain.pk).exists())
+
     def test_delete_lewat_get_tidak_menghapus(self):
         self.client.login(username="seller1@gmail.com", password="pass")
         self.client.get(reverse("products:delete_product", args=[self.produk.pk]))
