@@ -789,3 +789,73 @@ class ProductVerificationAdminAPITest(TestCase):
             403,
         )
         self.assertTrue(Product.objects.filter(pk=self.verified.pk).exists())
+
+    def test_verifikasi_dan_tinjau_via_post_untuk_admin(self):
+        token = Token.objects.create(user=self.admin)
+        verifikasi_url = reverse("products_api:verification-queue-id")
+        tinjau_url = reverse("products_api:review-admin", args=[self.pending.pk])
+
+        # Guest dan seller ditolak
+        self.assertEqual(self.client.get(verifikasi_url).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                tinjau_url,
+                {"action": "approve"},
+                content_type="application/json",
+            ).status_code,
+            403,
+        )
+        self.client.force_login(self.seller_user)
+        self.assertEqual(self.client.get(verifikasi_url).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                tinjau_url,
+                {"action": "approve"},
+                content_type="application/json",
+            ).status_code,
+            403,
+        )
+        self.client.logout()
+
+        # Admin GET /api/v1/products/verifikasi/ dengan Token auth
+        res_queue = self.client.get(
+            verifikasi_url,
+            {"status": "pending"},
+            HTTP_AUTHORIZATION=f"Token {token.key}",
+        )
+        self.assertEqual(res_queue.status_code, 200)
+        self.assertEqual(res_queue.json()["count"], 1)
+        self.assertEqual(res_queue.json()["summary"]["pending"], 1)
+
+        # Admin POST /api/v1/products/<id>/tinjau/ (reject tanpa alasan -> 400)
+        res_invalid = self.client.post(
+            tinjau_url,
+            {"action": "reject"},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Token {token.key}",
+        )
+        self.assertEqual(res_invalid.status_code, 400)
+
+        # Admin POST /api/v1/products/<id>/tinjau/ (reject dengan alasan -> 200)
+        res_reject = self.client.post(
+            tinjau_url,
+            {"action": "reject", "reason": "Dokumen buram"},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Token {token.key}",
+        )
+        self.assertEqual(res_reject.status_code, 200)
+        self.pending.refresh_from_db()
+        self.assertEqual(self.pending.status, "rejected")
+        self.assertEqual(self.pending.verification_summary, "Dokumen buram")
+
+        # Admin POST /api/v1/products/admin/verification/<id>/ (approve via POST -> 200)
+        res_approve = self.client.post(
+            self.detail_url,
+            {"action": "approve"},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Token {token.key}",
+        )
+        self.assertEqual(res_approve.status_code, 200)
+        self.pending.refresh_from_db()
+        self.assertEqual(self.pending.status, "verified")
+        self.assertEqual(self.pending.verification_summary, "")
