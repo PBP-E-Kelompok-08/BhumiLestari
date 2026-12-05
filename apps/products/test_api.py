@@ -466,6 +466,100 @@ class ProductSellerAPITest(TestCase):
         self.assertEqual(self.own_product.status, "pending")
         mock_sync.assert_not_called()
 
+    @patch("apps.products.api_views.kirim_ke_api")
+    def test_post_edit_produk_via_endpoint_edit_dan_mine(self, mock_sync):
+        self.own_product.status = "verified"
+        self.own_product.save(update_fields=["status"])
+        token = Token.objects.create(user=self.seller_user)
+
+        # POST ke /api/v1/products/<id>/edit/ (pola urls.py) dengan multipart form
+        edit_url = reverse("products_api:edit", args=[self.own_product.pk])
+        res_edit = self.client.post(
+            edit_url,
+            {"name": "Produk Edit POST", "stock": 12, "image": valid_png("baru.png")},
+            HTTP_AUTHORIZATION=f"Token {token.key}",
+        )
+        self.assertEqual(res_edit.status_code, 200)
+        self.own_product.refresh_from_db()
+        self.assertEqual(self.own_product.name, "Produk Edit POST")
+        self.assertEqual(self.own_product.stock, 12)
+        self.assertEqual(self.own_product.status, "verified")
+        mock_sync.assert_not_called()
+
+        # POST ke /api/v1/products/mine/<id>/edit/
+        mine_edit_url = reverse("products_api:mine-edit", args=[self.own_product.pk])
+        res_mine_edit = self.client.post(
+            mine_edit_url,
+            {"price": 80000},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Token {token.key}",
+        )
+        self.assertEqual(res_mine_edit.status_code, 200)
+        self.own_product.refresh_from_db()
+        self.assertEqual(self.own_product.price, 80000)
+
+        # POST langsung ke /api/v1/products/mine/<id>/
+        res_mine_post = self.client.post(
+            self.detail_url,
+            {"stock": 20},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Token {token.key}",
+        )
+        self.assertEqual(res_mine_post.status_code, 200)
+        self.own_product.refresh_from_db()
+        self.assertEqual(self.own_product.stock, 20)
+
+    @patch("apps.products.api_views.kirim_ke_api", return_value=True)
+    def test_post_edit_data_verifikasi_mengembalikan_status_pending(self, mock_sync):
+        self.own_product.status = "verified"
+        self.own_product.verification_summary = "Lolos"
+        self.own_product.save(update_fields=["status", "verification_summary"])
+        self.client.force_login(self.seller_user)
+
+        edit_url = reverse("products_api:edit", args=[self.own_product.pk])
+        response = self.client.post(
+            edit_url,
+            {"origin": "Solo"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.own_product.refresh_from_db()
+        self.assertEqual(self.own_product.origin, "Solo")
+        self.assertEqual(self.own_product.status, "pending")
+        self.assertTrue(response.json()["verification_resubmitted"])
+        mock_sync.assert_called_once_with(self.own_product)
+
+    def test_post_edit_ditolak_untuk_guest_buyer_dan_seller_lain(self):
+        edit_url = reverse("products_api:edit", args=[self.own_product.pk])
+        other_edit_url = reverse("products_api:edit", args=[self.other_product.pk])
+
+        # Guest -> 403
+        self.assertEqual(
+            self.client.post(
+                edit_url, {"name": "Hack"}, content_type="application/json"
+            ).status_code,
+            403,
+        )
+
+        # Buyer -> 403
+        self.client.force_login(self.buyer)
+        self.assertEqual(
+            self.client.post(
+                edit_url, {"name": "Hack"}, content_type="application/json"
+            ).status_code,
+            403,
+        )
+
+        # Seller lain -> 404
+        self.client.force_login(self.seller_user)
+        self.assertEqual(
+            self.client.post(
+                other_edit_url, {"name": "Hack"}, content_type="application/json"
+            ).status_code,
+            404,
+        )
+
     def test_delete_hanya_menghapus_produk_milik_sendiri(self):
         self.client.force_login(self.seller_user)
 
