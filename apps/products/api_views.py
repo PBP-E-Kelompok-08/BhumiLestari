@@ -67,6 +67,36 @@ def _delete_product_response(product):
     )
 
 
+def _update_seller_product(request, product):
+    input_serializer = ProductUpdateSerializer(
+        product,
+        data=request.data,
+        partial=True,
+    )
+    input_serializer.is_valid(raise_exception=True)
+    product = input_serializer.save()
+
+    verification_resubmitted = input_serializer.verification_resubmitted
+    mock_api_synced = (
+        kirim_ke_api(product) if verification_resubmitted else None
+    )
+    product = get_object_or_404(
+        _produk_dengan_detail(Product.objects.all()),
+        pk=product.pk,
+    )
+    output_serializer = ProductSellerSerializer(
+        product,
+        context={"request": request},
+    )
+    return Response(
+        {
+            "product": output_serializer.data,
+            "verification_resubmitted": verification_resubmitted,
+            "mock_api_synced": mock_api_synced,
+        }
+    )
+
+
 class ProductPagination(PageNumberPagination):
     page_size = 12
     page_size_query_param = "page_size"
@@ -242,32 +272,12 @@ class ProductMineDetailAPIView(APIView):
         )
         return Response({"product": serializer.data})
 
-    def patch(self, request, product_id):
+    def post(self, request, product_id):
         product = self.get_object(request, product_id)
-        input_serializer = ProductUpdateSerializer(
-            product,
-            data=request.data,
-            partial=True,
-        )
-        input_serializer.is_valid(raise_exception=True)
-        product = input_serializer.save()
+        return _update_seller_product(request, product)
 
-        verification_resubmitted = input_serializer.verification_resubmitted
-        mock_api_synced = (
-            kirim_ke_api(product) if verification_resubmitted else None
-        )
-        product = self.get_object(request, product_id)
-        output_serializer = ProductSellerSerializer(
-            product,
-            context={"request": request},
-        )
-        return Response(
-            {
-                "product": output_serializer.data,
-                "verification_resubmitted": verification_resubmitted,
-                "mock_api_synced": mock_api_synced,
-            }
-        )
+    def patch(self, request, product_id):
+        return self.post(request, product_id)
 
     def delete(self, request, product_id):
         if is_admin_user(request.user):
@@ -275,6 +285,19 @@ class ProductMineDetailAPIView(APIView):
         else:
             product = self.get_object(request, product_id)
         return _delete_product_response(product)
+
+
+class ProductEditAPIView(APIView):
+    permission_classes = [IsAuthenticated, IsSeller]
+
+    def post(self, request, product_id):
+        product = get_object_or_404(
+            _produk_dengan_detail(
+                Product.objects.filter(seller=request.user.seller_profile)
+            ),
+            pk=product_id,
+        )
+        return _update_seller_product(request, product)
 
 
 class ProductVerificationQueueAPIView(APIView):
