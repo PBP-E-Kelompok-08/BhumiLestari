@@ -432,3 +432,30 @@ class UsersDRFAPITests(TestCase):
         )
         self.assertEqual(res_ok.status_code, 200)
         self.assertFalse(User.objects.filter(id=self.buyer.id).exists())
+
+    def test_payment_responses_never_expose_full_account_number(self):
+        self.client.force_login(self.buyer)
+        list_url = reverse("users_api:payment-methods")
+
+        res_create = self.client.post(
+            list_url,
+            data={
+                "method_type": "bank",
+                "provider": "BCA",
+                "account_number": "1234567890",
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(res_create.status_code, 201)
+        created = res_create.json()["payment_method"]
+        self.assertNotIn("account_number", created)
+        self.assertEqual(created["masked_number"], "•••• 7890")
+
+        listed = self.client.get(list_url).json()["payment_methods"]
+        profile = self.client.get(reverse("users_api:profile")).json()
+        for item in listed + profile["payment_methods"]:
+            self.assertNotIn("account_number", item)
+        self.assertNotIn("1234567890", res_create.content.decode())
+        self.assertNotIn(
+            "1234567890", self.client.get(list_url).content.decode()
+        )

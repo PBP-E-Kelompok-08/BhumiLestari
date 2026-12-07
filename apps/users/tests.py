@@ -24,7 +24,7 @@ from .forms import ALLOWED_TYPES, LogoForm, PaymentForm, PROVIDERS
 from .models import OTPToken, PaymentMethod, SellerProfile
 from .views import (LOGIN_LOCKOUT_SECONDS, LOGIN_WINDOW_SECONDS,
                     MAX_LOGIN_ATTEMPTS, MAX_OTP_ATTEMPTS,
-                    MAX_PAYMENT_METHODS, mask_email)
+                    MAX_PAYMENT_METHODS, mask_email, mask_phone)
 
 User = get_user_model()
 
@@ -224,6 +224,20 @@ class MaskEmailTests(SimpleTestCase):
     def test_domain_is_preserved(self):
         self.assertTrue(
             mask_email("andi.pratama@kampus.ac.id").endswith("@kampus.ac.id"))
+
+
+class MaskPhoneTests(SimpleTestCase):
+    def test_normal_phone(self):
+        self.assertEqual(mask_phone("081234567890"), "0812******90")
+
+    def test_phone_with_plus(self):
+        self.assertEqual(mask_phone("+6281234567890"), "+628********90")
+
+    def test_short_value_is_not_masked(self):
+        self.assertEqual(mask_phone("123456"), "123456")
+
+    def test_empty_phone(self):
+        self.assertEqual(mask_phone(""), "")
 
 
 # ---------------------------------------------------------------------------
@@ -1082,6 +1096,14 @@ class AccountSettingsTests(TestCase):
         self.assertFalse(r.context["is_seller"])
         self.assertEqual(r.context["current_name"], "Budi Santoso")
         self.assertEqual(r.context["masked_email"], "bu**@example.com")
+
+    def test_get_shows_masked_phone_not_full_number(self):
+        self.buyer.phone = "081234567890"
+        self.buyer.save()
+        r = self.client.get(self.url)
+        self.assertEqual(r.context["masked_phone"], "0812******90")
+        self.assertContains(r, "0812******90")
+        self.assertNotContains(r, "Belum ada nomor telepon")
 
     def test_get_context_for_seller(self):
         self.client.force_login(make_seller())

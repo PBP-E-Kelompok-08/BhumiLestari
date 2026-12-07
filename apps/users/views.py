@@ -256,6 +256,12 @@ def mask_email(email):
     local, _, domain = email.partition('@')
     return local[:2] + '*' * max(len(local) - 2, 0) + '@' + domain
 
+def mask_phone(phone):
+    # Tampilkan 4 karakter depan & 2 belakang, contoh: 0812******90
+    if len(phone) <= 6:
+        return phone
+    return phone[:4] + '*' * (len(phone) - 6) + phone[-2:]
+
 @login_required
 def account_settings(request):
     user = request.user
@@ -405,6 +411,7 @@ def account_settings(request):
         'is_seller': is_seller,
         'current_name': current_name,
         'masked_email': mask_email(user.email),
+        'masked_phone': mask_phone(user.phone or ''),
         'payment_methods': user.payment_methods.all(),
         'providers': PROVIDERS,
     })

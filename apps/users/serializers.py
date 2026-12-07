@@ -21,6 +21,9 @@ class SellerProfileSerializer(serializers.ModelSerializer):
 
 
 class PaymentMethodSerializer(serializers.ModelSerializer):
+    # Nomor rekening lengkap sengaja tidak dikirim ke client (sama seperti
+    # halaman web yang hanya menampilkan masked_number). Serializer ini juga
+    # dipakai di respons login/register/profile lewat UserProfileSerializer.
     masked_number = serializers.SerializerMethodField()
 
     class Meta:
@@ -29,7 +32,6 @@ class PaymentMethodSerializer(serializers.ModelSerializer):
             "id",
             "method_type",
             "provider",
-            "account_number",
             "masked_number",
             "created_at",
         ]
