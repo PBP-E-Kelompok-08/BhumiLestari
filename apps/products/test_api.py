@@ -7,6 +7,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
+from rest_framework.authtoken.models import Token
 
 from apps.reviews.models import UlasanToko
 from apps.users.models import SellerProfile
@@ -465,6 +466,100 @@ class ProductSellerAPITest(TestCase):
         self.assertEqual(self.own_product.status, "pending")
         mock_sync.assert_not_called()
 
+    @patch("apps.products.api_views.kirim_ke_api")
+    def test_post_edit_produk_via_endpoint_edit_dan_mine(self, mock_sync):
+        self.own_product.status = "verified"
+        self.own_product.save(update_fields=["status"])
+        token = Token.objects.create(user=self.seller_user)
+
+        # POST ke /api/v1/products/<id>/edit/ (pola urls.py) dengan multipart form
+        edit_url = reverse("products_api:edit", args=[self.own_product.pk])
+        res_edit = self.client.post(
+            edit_url,
+            {"name": "Produk Edit POST", "stock": 12, "image": valid_png("baru.png")},
+            HTTP_AUTHORIZATION=f"Token {token.key}",
+        )
+        self.assertEqual(res_edit.status_code, 200)
+        self.own_product.refresh_from_db()
+        self.assertEqual(self.own_product.name, "Produk Edit POST")
+        self.assertEqual(self.own_product.stock, 12)
+        self.assertEqual(self.own_product.status, "verified")
+        mock_sync.assert_not_called()
+
+        # POST ke /api/v1/products/mine/<id>/edit/
+        mine_edit_url = reverse("products_api:mine-edit", args=[self.own_product.pk])
+        res_mine_edit = self.client.post(
+            mine_edit_url,
+            {"price": 80000},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Token {token.key}",
+        )
+        self.assertEqual(res_mine_edit.status_code, 200)
+        self.own_product.refresh_from_db()
+        self.assertEqual(self.own_product.price, 80000)
+
+        # POST langsung ke /api/v1/products/mine/<id>/
+        res_mine_post = self.client.post(
+            self.detail_url,
+            {"stock": 20},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Token {token.key}",
+        )
+        self.assertEqual(res_mine_post.status_code, 200)
+        self.own_product.refresh_from_db()
+        self.assertEqual(self.own_product.stock, 20)
+
+    @patch("apps.products.api_views.kirim_ke_api", return_value=True)
+    def test_post_edit_data_verifikasi_mengembalikan_status_pending(self, mock_sync):
+        self.own_product.status = "verified"
+        self.own_product.verification_summary = "Lolos"
+        self.own_product.save(update_fields=["status", "verification_summary"])
+        self.client.force_login(self.seller_user)
+
+        edit_url = reverse("products_api:edit", args=[self.own_product.pk])
+        response = self.client.post(
+            edit_url,
+            {"origin": "Solo"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.own_product.refresh_from_db()
+        self.assertEqual(self.own_product.origin, "Solo")
+        self.assertEqual(self.own_product.status, "pending")
+        self.assertTrue(response.json()["verification_resubmitted"])
+        mock_sync.assert_called_once_with(self.own_product)
+
+    def test_post_edit_ditolak_untuk_guest_buyer_dan_seller_lain(self):
+        edit_url = reverse("products_api:edit", args=[self.own_product.pk])
+        other_edit_url = reverse("products_api:edit", args=[self.other_product.pk])
+
+        # Guest -> 403
+        self.assertEqual(
+            self.client.post(
+                edit_url, {"name": "Hack"}, content_type="application/json"
+            ).status_code,
+            403,
+        )
+
+        # Buyer -> 403
+        self.client.force_login(self.buyer)
+        self.assertEqual(
+            self.client.post(
+                edit_url, {"name": "Hack"}, content_type="application/json"
+            ).status_code,
+            403,
+        )
+
+        # Seller lain -> 404
+        self.client.force_login(self.seller_user)
+        self.assertEqual(
+            self.client.post(
+                other_edit_url, {"name": "Hack"}, content_type="application/json"
+            ).status_code,
+            404,
+        )
+
     def test_delete_hanya_menghapus_produk_milik_sendiri(self):
         self.client.force_login(self.seller_user)
 
@@ -604,3 +699,163 @@ class ProductVerificationAdminAPITest(TestCase):
         )
 
         self.assertEqual(response.status_code, 404)
+
+    @patch("apps.products.api_views.delete_product_from_mock_api", return_value=True)
+    def test_admin_dapat_menghapus_produk_melalui_endpoint_mine(self, mock_delete):
+        token = Token.objects.create(user=self.admin)
+        url = reverse("products_api:mine-detail", args=[self.verified.pk])
+
+        response = self.client.delete(
+            url,
+            HTTP_AUTHORIZATION=f"Token {token.key}",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["deleted_id"], str(self.verified.pk))
+        self.assertTrue(response.json()["mock_api_deleted"])
+        self.assertFalse(Product.objects.filter(pk=self.verified.pk).exists())
+        mock_delete.assert_called_once()
+
+    @patch("apps.products.api_views.delete_product_from_mock_api", return_value=True)
+    def test_admin_dapat_menghapus_produk_melalui_endpoint_verifikasi(self, mock_delete):
+        self.client.force_login(self.admin)
+
+        response = self.client.delete(self.detail_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["deleted_id"], str(self.pending.pk))
+        self.assertTrue(response.json()["mock_api_deleted"])
+        self.assertFalse(Product.objects.filter(pk=self.pending.pk).exists())
+        mock_delete.assert_called_once()
+
+    @patch("apps.products.api_views.delete_product_from_mock_api", return_value=True)
+    def test_admin_dapat_menghapus_produk_melalui_endpoint_detail(self, mock_delete):
+        self.client.force_login(self.admin)
+        url = reverse("products_api:detail", args=[self.pending.pk])
+
+        response = self.client.delete(url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["deleted_id"], str(self.pending.pk))
+        self.assertFalse(Product.objects.filter(pk=self.pending.pk).exists())
+        mock_delete.assert_called_once()
+
+    def test_delete_produk_tetap_ditolak_untuk_guest_buyer_dan_non_owner(self):
+        buyer = User.objects.create_user(
+            username="buyer-delete-check",
+            email="buyer-delete-check@example.com",
+            password="password",
+            role="buyer",
+        )
+        other_seller_user = User.objects.create_user(
+            username="other-seller-delete-check",
+            email="other-seller-delete-check@example.com",
+            password="password",
+            role="seller",
+        )
+        SellerProfile.objects.create(
+            user=other_seller_user,
+            store_name="Toko Lain Delete Check",
+        )
+        mine_url = reverse("products_api:mine-detail", args=[self.verified.pk])
+        detail_url = reverse("products_api:detail", args=[self.verified.pk])
+
+        # Guest ditolak di seluruh endpoint delete
+        self.assertEqual(self.client.delete(mine_url).status_code, 403)
+        self.assertEqual(self.client.delete(self.detail_url).status_code, 403)
+        self.assertEqual(self.client.delete(detail_url).status_code, 403)
+
+        # Buyer ditolak di seluruh endpoint delete
+        self.client.force_login(buyer)
+        self.assertEqual(self.client.delete(mine_url).status_code, 403)
+        self.assertEqual(self.client.delete(self.detail_url).status_code, 403)
+        self.assertEqual(self.client.delete(detail_url).status_code, 403)
+
+        # Seller lain tidak dapat menghapus produk milik seller lain atau mengakses endpoint admin
+        self.client.force_login(other_seller_user)
+        self.assertEqual(self.client.delete(self.detail_url).status_code, 403)
+        self.assertEqual(self.client.delete(mine_url).status_code, 404)
+        self.assertEqual(self.client.delete(detail_url).status_code, 404)
+
+        # Admin tetap tidak bisa memakai GET/PATCH pada endpoint khusus seller /mine/<id>/
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(mine_url).status_code, 403)
+        self.assertEqual(
+            self.client.patch(
+                mine_url,
+                {"name": "Diubah Admin"},
+                content_type="application/json",
+            ).status_code,
+            403,
+        )
+        self.assertTrue(Product.objects.filter(pk=self.verified.pk).exists())
+
+    def test_verifikasi_dan_tinjau_via_post_untuk_admin(self):
+        token = Token.objects.create(user=self.admin)
+        verifikasi_url = reverse("products_api:verification-queue-id")
+        tinjau_url = reverse("products_api:review-admin", args=[self.pending.pk])
+
+        # Guest dan seller ditolak
+        self.assertEqual(self.client.get(verifikasi_url).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                tinjau_url,
+                {"action": "approve"},
+                content_type="application/json",
+            ).status_code,
+            403,
+        )
+        self.client.force_login(self.seller_user)
+        self.assertEqual(self.client.get(verifikasi_url).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                tinjau_url,
+                {"action": "approve"},
+                content_type="application/json",
+            ).status_code,
+            403,
+        )
+        self.client.logout()
+
+        # Admin GET /api/v1/products/verifikasi/ dengan Token auth
+        res_queue = self.client.get(
+            verifikasi_url,
+            {"status": "pending"},
+            HTTP_AUTHORIZATION=f"Token {token.key}",
+        )
+        self.assertEqual(res_queue.status_code, 200)
+        self.assertEqual(res_queue.json()["count"], 1)
+        self.assertEqual(res_queue.json()["summary"]["pending"], 1)
+
+        # Admin POST /api/v1/products/<id>/tinjau/ (reject tanpa alasan -> 400)
+        res_invalid = self.client.post(
+            tinjau_url,
+            {"action": "reject"},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Token {token.key}",
+        )
+        self.assertEqual(res_invalid.status_code, 400)
+
+        # Admin POST /api/v1/products/<id>/tinjau/ (reject dengan alasan -> 200)
+        res_reject = self.client.post(
+            tinjau_url,
+            {"action": "reject", "reason": "Dokumen buram"},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Token {token.key}",
+        )
+        self.assertEqual(res_reject.status_code, 200)
+        self.pending.refresh_from_db()
+        self.assertEqual(self.pending.status, "rejected")
+        self.assertEqual(self.pending.verification_summary, "Dokumen buram")
+
+        # Admin POST /api/v1/products/admin/verification/<id>/ (approve via POST -> 200)
+        res_approve = self.client.post(
+            self.detail_url,
+            {"action": "approve"},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Token {token.key}",
+        )
+        self.assertEqual(res_approve.status_code, 200)
+        self.pending.refresh_from_db()
+        self.assertEqual(self.pending.status, "verified")
+        self.assertEqual(self.pending.verification_summary, "")

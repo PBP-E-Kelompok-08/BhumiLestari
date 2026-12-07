@@ -101,16 +101,28 @@ class ProductPublikSerializer(serializers.ModelSerializer):
 
 class ProductSellerSerializer(ProductPublikSerializer):
     verification_document_uploaded = serializers.SerializerMethodField()
+    verification_document_url = serializers.SerializerMethodField()
 
     class Meta(ProductPublikSerializer.Meta):
         fields = ProductPublikSerializer.Meta.fields + [
             "external_product_id",
             "verification_document_uploaded",
+            "verification_document_url",
         ]
         read_only_fields = fields
 
     def get_verification_document_uploaded(self, product):
         return bool(product.verification_document)
+
+    def get_verification_document_url(self, product):
+        if not product.verification_document:
+            return None
+        request = self.context.get("request")
+        try:
+            url = product.verification_document.url
+        except ValueError:
+            return None
+        return request.build_absolute_uri(url) if request else url
 
 
 class ProductCreateSerializer(serializers.ModelSerializer):
