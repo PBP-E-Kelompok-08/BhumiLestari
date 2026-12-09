@@ -68,6 +68,7 @@ class PaymentMethodCreateSerializer(serializers.ModelSerializer):
 
 
 class UserProfileSerializer(serializers.ModelSerializer):
+    role = serializers.SerializerMethodField()
     masked_email = serializers.SerializerMethodField()
     is_seller = serializers.SerializerMethodField()
     store_name = serializers.SerializerMethodField()
@@ -97,6 +98,11 @@ class UserProfileSerializer(serializers.ModelSerializer):
 
     def get_masked_email(self, obj):
         return mask_email(obj.email or "")
+
+    def get_role(self, obj):
+        if obj.is_superuser:
+            return "admin"
+        return obj.role
 
     def get_is_seller(self, obj):
         return obj.role == User.ROLE_SELLER

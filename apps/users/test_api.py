@@ -432,3 +432,18 @@ class UsersDRFAPITests(TestCase):
         )
         self.assertEqual(res_ok.status_code, 200)
         self.assertFalse(User.objects.filter(id=self.buyer.id).exists())
+
+    def test_superuser_login_returns_admin_role(self):
+        User.objects.create_superuser(
+            username="admin_role",
+            email="admin_role@example.com",
+            password="PasswordKu123!",
+        )
+
+        res = self.client.post(
+            reverse("users_api:login"),
+            data={"email" : "admin_role@example.com", "password" : "PasswordKu123!"},
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["user"]["role"], "admin")
