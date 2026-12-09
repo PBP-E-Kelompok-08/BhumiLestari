@@ -298,6 +298,7 @@ class BroadcastMessageSerializer(serializers.ModelSerializer):
 
 
 class BroadcastChannelSerializer(serializers.ModelSerializer):
+    logo_url = serializers.SerializerMethodField()
     seller_email = serializers.SerializerMethodField()
     store_name = serializers.SerializerMethodField()
     is_archived = serializers.SerializerMethodField()
@@ -314,6 +315,7 @@ class BroadcastChannelSerializer(serializers.ModelSerializer):
             "description",
             "seller_email",
             "store_name",
+            "logo_url",
             "followers_count",
             "is_archived",
             "is_owner",
@@ -321,6 +323,16 @@ class BroadcastChannelSerializer(serializers.ModelSerializer):
             "is_added",
             "last_message",
         ]
+
+    def get_logo_url(self, obj):
+        if not obj.seller.logo:
+            return None
+        try:
+            url = obj.seller.logo.url
+        except (ValueError, OSError):
+            return None
+        request = self.context.get("request")
+        return request.build_absolute_uri(url) if request and url.startswith("/") else url
 
     def get_seller_email(self, obj):
         return obj.seller.email

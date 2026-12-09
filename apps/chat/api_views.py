@@ -1276,6 +1276,7 @@ class ExploreBroadcastChannelsAPIView(APIView):
                     "id": data["id"],
                     "name": data["name"],
                     "store_name": data["store_name"],
+                    "logo_url": data["logo_url"],
                     "description": data["description"],
                     "followers_count": data["followers_count"],
                     "is_following": data["is_following"],
@@ -1315,6 +1316,7 @@ class AddBroadcastChannelAPIView(APIView):
                 "channel": {
                     "id": serialized["id"],
                     "name": serialized["name"],
+                    "logo_url": serialized["logo_url"],
                     "description": serialized["description"],
                     "followers_count": serialized["followers_count"],
                     "is_owner": False,
@@ -1353,6 +1355,7 @@ class BroadcastMessagesAPIView(APIView):
                 "channel": {
                     "id": serialized_channel["id"],
                     "name": serialized_channel["name"],
+                    "logo_url": serialized_channel["logo_url"],
                     "followers_count": serialized_channel["followers_count"],
                     "is_owner": serialized_channel["is_owner"],
                     "is_archived": serialized_channel["is_archived"],
