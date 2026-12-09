@@ -371,6 +371,42 @@ class ChatDRFAPITests(TestCase):
             ).exists()
         )
 
+    def test_channel_logo_is_seller_profile_logo_in_all_channel_responses(self):
+        self.seller.logo = "logos/store.png"
+        self.seller.save(update_fields=["logo"])
+        self.buyer.logo = "logos/buyer.png"
+        self.buyer.save(update_fields=["logo"])
+        channel = BroadcastChannel.objects.get(seller=self.seller)
+        auth = {"HTTP_AUTHORIZATION": f"Token {self.buyer_token.key}"}
+        expected = "http://testserver" + self.seller.logo.url
+
+        explore = self.client.get(reverse("chat_api:broadcast-channel-explore"), **auth)
+        self.assertEqual(explore.status_code, 200)
+        self.assertEqual(explore.json()["channels"][0]["logo_url"], expected)
+        added = self.client.post(reverse("chat_api:broadcast-add", kwargs={"channel_id": channel.id}), **auth)
+        self.assertEqual(added.status_code, 200)
+        self.assertEqual(added.json()["channel"]["logo_url"], expected)
+        listing = self.client.get(reverse("chat_api:broadcast-channel-list"), **auth)
+        self.assertEqual(listing.json()["channels"][0]["logo_url"], expected)
+        room_url = reverse("chat_api:broadcast-messages", kwargs={"channel_id": channel.id})
+        self.assertEqual(self.client.get(room_url, **auth).json()["channel"]["logo_url"], expected)
+
+        self.seller.logo = "logos/updated.png"
+        self.seller.save(update_fields=["logo"])
+        updated = "http://testserver" + self.seller.logo.url
+        self.assertEqual(self.client.get(room_url, **auth).json()["channel"]["logo_url"], updated)
+        owner_auth = {"HTTP_AUTHORIZATION": f"Token {self.seller_token.key}"}
+        owner_list = self.client.get(reverse("chat_api:broadcast-channel-list"), **owner_auth)
+        self.assertEqual(owner_list.json()["my_channel"]["logo_url"], updated)
+
+    def test_channel_without_logo_returns_null_and_still_requires_auth(self):
+        channel = BroadcastChannel.objects.get(seller=self.seller)
+        url = reverse("chat_api:broadcast-messages", kwargs={"channel_id": channel.id})
+        self.assertEqual(self.client.get(url).status_code, 403)
+        response = self.client.get(url, HTTP_AUTHORIZATION=f"Token {self.buyer_token.key}")
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["channel"]["logo_url"])
+
     def test_broadcast_channels_and_messages_flow(self):
         channel = BroadcastChannel.objects.get(seller=self.seller)
 
